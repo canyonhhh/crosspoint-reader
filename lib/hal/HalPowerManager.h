@@ -45,6 +45,11 @@ class HalPowerManager {
   // through the normal power-button wake path.
   void startDeepSleep(HalGPIO& gpio, bool wakeOnHeldButton = false) const;
 
+  // Enter true MCU deep sleep armed with both power-button and RTC timer wakeups.
+  // Keeps the X4 battery latch (GPIO13) and un-gated SD_CS held HIGH across sleep.
+  // parkSdBus: clock trailing SPI idle bytes after an active SD session (false on SD-less timer wakes).
+  void startTimerDeepSleep(HalGPIO& gpio, uint32_t sleepSeconds, bool parkSdBus = false) const;
+
 #if FREEINK_DEVICE_PICCO
   // While USB powers the device, light-sleep instead of deep sleep (deep sleep
   // cannot observe the charger), calling onStatus whenever the charging state

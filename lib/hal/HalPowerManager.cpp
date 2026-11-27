@@ -3,7 +3,9 @@
 #include <BoardConfig.h>
 #include <Logging.h>
 #include <PowerManager.h>
+#include <SPI.h>
 #include <WiFi.h>
+#include <driver/gpio.h>
 #include <esp_sleep.h>
 #include <soc/soc_caps.h>
 
@@ -13,10 +15,6 @@
 
 #if FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_PICCO
 #include <HalFrontlight.h>
-#endif
-
-#if FREEINK_DEVICE_PICCO
-#include <driver/gpio.h>
 #endif
 
 #if FREEINK_DEVICE_PAPERMONO
@@ -161,6 +159,60 @@ void HalPowerManager::startDeepSleep(HalGPIO& gpio, const bool wakeOnHeldButton)
   // Waits for the power button to be physically released (so holding it doesn't
   // immediately wake the device again), then arms the wake source and sleeps.
   freeink::PowerManager::deepSleepUntilPowerButton();
+}
+
+void HalPowerManager::startTimerDeepSleep(HalGPIO& gpio, const uint32_t sleepSeconds, const bool parkSdBus) const {
+#if FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_PICCO
+  Frontlight.setOn(false);
+  gpio.prepareForDeepSleep();
+#endif
+#ifdef ENABLE_SERIAL_LOG
+  logSerial.end();
+#endif
+
+  // Wait for release before latching rails and arming GPIO wake.
+  freeink::PowerManager::waitForPowerButtonRelease();
+
+  // Park an un-gated SPI SD card cleanly into standby after an active SD session.
+  const int8_t sdCsPin = BoardConfig::ACTIVE.sd.cs;
+  if (BoardConfig::ACTIVE.sd.powerEnable < 0 && sdCsPin >= 0) {
+    const auto sdCs = static_cast<gpio_num_t>(sdCsPin);
+    gpio_hold_dis(sdCs);
+    pinMode(sdCsPin, OUTPUT);
+    digitalWrite(sdCsPin, HIGH);
+    if (parkSdBus) {
+      SPI.beginTransaction(SPISettings(400000, MSBFIRST, SPI_MODE0));
+      for (int i = 0; i < 8; ++i) {
+        SPI.transfer(0xFF);
+      }
+      SPI.endTransaction();
+    }
+    gpio_hold_en(sdCs);
+  }
+
+#if !SOC_PM_SUPPORT_EXT1_WAKEUP
+  if (gpio.deviceIsX4()) {
+    // Keep the X4 battery MOSFET latched ON so the ESP32-C3 RTC timer remains powered.
+    gpio_hold_dis(XTEINK_C3_GPIO13);
+    gpio_set_direction(XTEINK_C3_GPIO13, GPIO_MODE_OUTPUT);
+    gpio_set_level(XTEINK_C3_GPIO13, 1);
+    gpio_hold_en(XTEINK_C3_GPIO13);
+  }
+#endif
+
+  for (const int8_t pin : {BoardConfig::ACTIVE.power.latch0, BoardConfig::ACTIVE.power.latch1}) {
+    if (pin < 0 || static_cast<gpio_num_t>(pin) == XTEINK_C3_GPIO13) continue;
+    const auto g = static_cast<gpio_num_t>(pin);
+    gpio_hold_dis(g);
+    pinMode(pin, OUTPUT);
+    digitalWrite(pin, HIGH);
+    gpio_hold_en(g);
+  }
+
+  freeink::PowerManager::powerDownRailsForSleep();
+  freeink::PowerManager::armPowerButtonWakeup();
+  esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(sleepSeconds) * 1000000ULL);
+  freeink::PowerManager::deepSleep();
 }
 
 #if FREEINK_DEVICE_PICCO

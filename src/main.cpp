@@ -48,6 +48,7 @@
 #include "activities/settings/SdFirmwareUpdateActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+#include "network/TrmnlCoverPoll.h"
 #include "platform/UsbSerialJtagHandoff.h"
 #include "sync/SyncEngine.h"
 #include "util/ButtonNavigator.h"
@@ -602,6 +603,9 @@ void enterDeepSleep(bool fromTimeout = false) {
 
   syncBookOnSleep(bluetoothStopped);
 
+  // Snapshot TRMNL cover-poll config and any live Wi-Fi lease before tearing Wi-Fi/SD down.
+  const uint32_t trmnlSleepSec = trmnl::prepareForSleep(gpio);
+
   // Tear down WiFi so the modem power domain isn't held alive across deep sleep.
   // Wake from deep sleep is effectively a chip reset, so no state needs to survive.
   if (WiFi.getMode() != WIFI_MODE_NULL) {
@@ -623,6 +627,9 @@ void enterDeepSleep(bool fromTimeout = false) {
   Storage.prepareForDeepSleep();
   LOG_DBG("MAIN", "Entering deep sleep");
 
+  if (trmnlSleepSec > 0) {
+    powerManager.startTimerDeepSleep(gpio, trmnlSleepSec, /*parkSdBus=*/true);
+  }
   powerManager.startDeepSleep(gpio, wakeOnHeldButton);
 }
 
@@ -669,6 +676,11 @@ void setupDisplayAndFonts(bool seamless = false) {
 
 void setup() {
   BoardConfig::holdPowerRails();
+
+  // Timer wakeups for TRMNL cover polling bypass SD, fonts, themes, and full boot.
+  if (trmnl::hasPendingTimerWake()) {
+    trmnl::runTimerWake(gpio, powerManager, display);
+  }
 
 #ifdef ENABLE_SERIAL_LOG
 #ifdef CROSSPOINT_WAIT_FOR_USB_SERIAL
