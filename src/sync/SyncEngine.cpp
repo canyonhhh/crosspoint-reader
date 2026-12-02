@@ -16,9 +16,9 @@ std::string documentIdFor(const std::string& bookPath, const DocumentMatchMethod
   return method == DocumentMatchMethod::FILENAME ? KOReaderDocumentId::calculateFromFilename(bookPath)
                                                  : KOReaderDocumentId::calculate(bookPath);
 }
+}  // namespace
 
-// Returns false only when clipping sync is enabled and failed.
-bool syncExtensions(const std::string& bookPath, const std::string& documentHash) {
+bool syncEngine::syncExtensions(const std::string& bookPath, const std::string& documentHash) {
   // Gate before allocating buffers or contacting the server.
   const bool clippings = KOREADER_STORE.getSyncClippings();
   const bool extensions = KOREADER_STORE.getServerType() != KOReaderServerType::KOSYNC;
@@ -43,7 +43,6 @@ bool syncExtensions(const std::string& bookPath, const std::string& documentHash
   }
   return clippingsSynced;
 }
-}  // namespace
 
 std::string syncEngine::documentId(const std::string& bookPath) {
   return documentIdFor(bookPath, KOREADER_STORE.getMatchMethod());

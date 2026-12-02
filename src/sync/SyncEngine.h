@@ -45,22 +45,24 @@ KOReaderSyncClient::Error push(const KOReaderProgress& progress);
 KOReaderProgress localProgress(const std::string& documentHash, const std::string& bookPath, Epub* epub,
                                const CrossPointPosition& position, const SavedProgressPosition& saved);
 
-// Sync On Sleep. The reader records its book and position before sleep starts;
-// syncOnSleep() runs after the reader has closed, when its memory is free.
-void noteSleepBook(const std::string& bookPath, const CrossPointPosition& position);
-// The reader may move a finished book while it closes; the recorded path follows it.
+// Syncs clippings (when enabled), bookmarks, and reading sessions for one
+// book. False only when Sync Clippings is enabled and failed.
+bool syncExtensions(const std::string& bookPath, const std::string& documentHash);
+
+// Sync On Sleep. The EPUB reader queues a book on the SD card when it closes
+// after its position changed; the next sleep that joins WiFi uploads it.
+void queueSleepPush(const std::string& bookPath);
+// The reader may move a finished book while it closes; the queued path follows it.
 void sleepBookMoved(const std::string& from, const std::string& to);
-bool sleepSyncPending();
+// False when nothing is queued. With Sync On Sleep off or no credentials, the queue is discarded.
+bool sleepPushPending();
 
-// Maps the recorded position into the upload. The chapter mapper borrows the
-// framebuffer: the caller holds a FrameBufferLoan with rendering locked, and
-// nothing may be drawn from the framebuffer afterwards. False: nothing to sync.
-bool prepareSleepSync();
-
-// Syncs the recorded book without asking anything: extensions first, then the
-// local position is uploaded unless the server is further ahead, which is left
-// for a manual sync. The caller has WiFi up; C3 callers also hold a
-// FrameBufferLoan with rendering locked, as for pull().
-void syncOnSleep();
+// Uploads the saved position of each queued book, replacing the server's
+// position, and syncs its extensions. Uploaded books, books that are gone or
+// have no saved position, and books refused on several sleeps leave the queue;
+// the others stay for a later sleep. The caller
+// has WiFi up and holds a FrameBufferLoan with rendering locked: the chapter
+// mapper borrows the framebuffer, and nothing may be drawn from it afterwards.
+void pushQueuedProgress();
 
 }  // namespace syncEngine
