@@ -497,10 +497,10 @@ static void deliverSleepPluginEvents(const bool allowNetwork) {
   if (joinWifiForSleep(true)) pluginevents::drain(&renderer);
 }
 
-// Sync On Sleep: syncs the book the reader was showing. Runs after the sleep
-// screen is up, so the reader's memory is free and nothing is drawn afterwards.
-static void syncBookOnSleep(const bool allowNetwork) {
-  if (!syncEngine::sleepSyncPending()) return;
+// Sync On Sleep: uploads the books queued since the last upload. Runs after the
+// sleep screen is up, so the reader's memory is free and nothing is drawn afterwards.
+static void pushProgressOnSleep(const bool allowNetwork) {
+  if (!syncEngine::sleepPushPending()) return;
   if (!allowNetwork) {
     LOG_INF("SLP", "Sync on sleep skipped: network not allowed");
     return;
@@ -512,18 +512,12 @@ static void syncBookOnSleep(const bool allowNetwork) {
     return;
   }
 #endif
+  // Without WiFi the queue waits for a later sleep.
   if (!joinWifiForSleep(false)) return;
-  {
-    RenderLock lock;
-    GfxRenderer::FrameBufferLoan loan(renderer);
-    if (!syncEngine::prepareSleepSync()) return;
-  }
-  // Other boards run the network without the render lock, as the manual sync does.
-#if defined(CONFIG_IDF_TARGET_ESP32C3) && CONFIG_IDF_TARGET_ESP32C3
+  // The chapter mapper borrows the framebuffer, so the whole push holds the loan.
   RenderLock lock;
   GfxRenderer::FrameBufferLoan loan(renderer);
-#endif
-  syncEngine::syncOnSleep();
+  syncEngine::pushQueuedProgress();
 }
 
 #if FREEINK_DEVICE_PICCO
@@ -605,7 +599,7 @@ void enterDeepSleep(bool fromTimeout = false) {
     Storage.remove(SLEEP_FRAME_FILE);
   }
 
-  syncBookOnSleep(bluetoothStopped);
+  pushProgressOnSleep(bluetoothStopped);
 
   // Snapshot TRMNL cover-poll config and any live Wi-Fi lease before tearing Wi-Fi/SD down.
   const uint32_t trmnlSleepSec = trmnl::prepareForSleep(gpio);

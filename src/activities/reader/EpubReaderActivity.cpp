@@ -254,6 +254,9 @@ EpubReaderActivity::~EpubReaderActivity() {
 #if CROSSPOINT_VECTOR_FONTS
   bookFontSystem.close();  // holds a reference to epub
 #endif
+  // Queued before the finished-book move, which updates the queued path. Manual sync has
+  // already released epub here, so the path comes from the reader.
+  if (positionChanged) syncEngine::queueSleepPush(bookPath);
   if (pendingReadFolderMove && epub) {
     const std::string srcPath = epub->getPath();
     const std::string oldCachePath = epub->getCachePath();
@@ -2060,6 +2063,11 @@ void EpubReaderActivity::renderBook() {
   if (currentSpineIndex != lastSavedSpineIndex || section->currentPage != lastSavedPage ||
       estimatedTotalPages != lastSavedPageCount) {
     if (saveProgress(currentSpineIndex, section->currentPage, estimatedTotalPages)) {
+      // The first save after opening only restates the opened position.
+      if (lastSavedSpineIndex >= 0 &&
+          (currentSpineIndex != lastSavedSpineIndex || section->currentPage != lastSavedPage)) {
+        positionChanged = true;
+      }
       lastSavedSpineIndex = currentSpineIndex;
       lastSavedPage = section->currentPage;
       lastSavedPageCount = estimatedTotalPages;
@@ -2115,6 +2123,7 @@ void EpubReaderActivity::renderBook() {
 
 void EpubReaderActivity::onEndOfBookRendered() {
   automaticPageTurnActive = false;
+  positionChanged = true;  // finished: Sync On Sleep uploads the end of the book
   if (pendingSyncSaveError) {
     pendingSyncSaveError = false;
     GUI.drawPopup(renderer, tr(STR_SAVE_PROGRESS_FAILED));
@@ -3495,21 +3504,6 @@ void EpubReaderActivity::restoreSavedPosition() {
     section.reset();
   }
   requestUpdate();
-}
-
-void EpubReaderActivity::prepareForSleep() {
-  ReaderActivity::prepareForSleep();
-  if (!epub || !KOREADER_STORE.getSyncOnSleep() || !KOREADER_STORE.hasCredentials()) return;
-  // Sync On Sleep runs after this activity is gone, so hand over the position now.
-  // ActivityManager already holds the render lock here; taking it again would deadlock.
-  CrossPointPosition position = getCurrentPosition();
-  if (isAtEndOfBook() && epub->getSpineItemsCount() > 0) {
-    // The finished screen sits one past the last chapter, which has no size or XPath.
-    // Hand over the end of the last chapter instead.
-    position = {epub->getSpineItemsCount() - 1, 1, 2};
-    position.hasResolvedSpineIndex = true;
-  }
-  syncEngine::noteSleepBook(epub->getPath(), position);
 }
 
 void EpubReaderActivity::loadCachedBookmarks() {
